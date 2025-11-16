@@ -1,0 +1,299 @@
+# ========================================
+# Config Server - 전역 공통 설정 (WebFlux/Netty)
+# 모든 마이크로서비스에서 공통으로 사용되는 설정
+# 우선순위: 서비스별 설정 > profile별 설정 > 이 공통 설정
+# ========================================
+
+spring:
+  # ===== Spring Cloud 통합 설정 =====
+  cloud:
+    # ----- 로드 밸런서 설정 -----
+    # Netflix Ribbon 대신 Spring Cloud LoadBalancer 사용 (Spring Cloud 2020.0.0부터 권장)
+    loadbalancer:
+      ribbon:
+        enabled: false  # Netflix Ribbon 비활성화 (deprecated)
+        # Spring Cloud LoadBalancer가 자동으로 활성화됨
+
+    # ----- 서킷 브레이커 설정 (Resilience4j - Reactive) -----
+    # 장애 전파 방지 및 시스템 안정성 향상을 위한 설정
+    # WebFlux 환경에서 Reactive 방식으로 동작
+    circuitbreaker:
+      resilience4j:
+        enabled: true  # Resilience4j 회로 차단기 활성화
+        # 세부 설정은 아래 resilience4j 섹션에서 정의
+
+  # ===== R2DBC 데이터베이스 설정 (Reactive) =====
+  # Reactive Relational Database Connectivity
+  # JPA 대신 R2DBC 사용 (Non-blocking I/O)
+  r2dbc:
+    # R2DBC URL 형식: r2dbc:postgresql://호스트:포트/데이터베이스명
+    url: r2dbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:default_db}
+    username: ${DB_USERNAME:postgres}  # DB 사용자명 (환경변수로 오버라이드)
+    password: ${DB_PASSWORD:postgres}  # DB 비밀번호 (환경변수로 오버라이드)
+
+    # ----- Connection Pool 설정 -----
+    # R2DBC는 Reactive Streams 기반의 Connection Pool 사용
+    pool:
+      initial-size: 10  # 초기 연결 수 (애플리케이션 시작 시 생성)
+      max-size: 20  # 최대 연결 수 (동시 요청이 많을 때 최대치)
+      max-idle-time: 30m  # 유휴 연결 유지 시간 (30분, 사용 안하면 반환)
+      max-acquire-time: 3s  # 연결 획득 최대 대기 시간 (3초)
+      max-create-connection-time: 3s  # 새 연결 생성 최대 대기 시간 (3초)
+      # validation-query는 R2DBC에서 자동 처리됨
+
+  # ===== Kafka 메시징 설정 =====
+  # 이벤트 기반 아키텍처를 위한 Apache Kafka 설정
+  kafka:
+    # ----- Kafka 클러스터 주소 -----
+    # 3개의 브로커로 구성된 Kafka 클러스터 (고가용성)
+    # 컨테이너 내부 통신용 주소 사용 (kafka-1:19092)
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS_INTERNAL:kafka-1:19092,kafka-2:19093,kafka-3:19094}
+
+    # ----- Producer(생산자) 설정 -----
+    # 메시지를 Kafka로 발행하는 설정
+    producer:
+      # Serializer 설정 (Java 객체 → Kafka 메시지)
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer  # 키는 문자열
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer  # 값은 JSON 형태
+
+      # ----- 메시지 전송 신뢰성 설정 -----
+      acks: all  # 모든 in-sync replica가 메시지를 받았는지 확인 (가장 높은 신뢰성)
+      # acks=0: 확인 안함 (빠르지만 유실 가능)
+      # acks=1: 리더만 확인 (중간 신뢰성)
+      # acks=all: 모든 replica 확인 (느리지만 안전)
+
+      retries: 3  # 전송 실패 시 재시도 횟수 (네트워크 일시 장애 대응)
+
+      # ----- 고급 설정 -----
+      properties:
+        enable.idempotence: true  # 멱등성 보장 (중복 메시지 방지)
+        # 같은 메시지를 여러 번 보내도 한 번만 처리됨
+
+        max.in.flight.requests.per.connection: 5  # 동시 전송 가능한 요청 수
+        # idempotence=true일 때 최대 5까지 설정 가능
+
+    # ----- Consumer(소비자) 설정 -----
+    # Kafka로부터 메시지를 수신하는 설정
+    consumer:
+      # Consumer Group ID (같은 그룹은 메시지를 분산 처리)
+      group-id: ${spring.application.name}-group  # 서비스명-group (예: user-service-group)
+
+      # Deserializer 설정 (Kafka 메시지 → Java 객체)
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer  # 키는 문자열
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer  # 값은 JSON
+
+      # ----- Offset 관리 설정 -----
+      auto-offset-reset: earliest  # 오프셋이 없을 때 처음부터 읽기
+      # earliest: 토픽의 처음부터
+      # latest: 가장 최근 메시지부터
+      # none: 오프셋 없으면 에러
+
+      enable-auto-commit: false  # 수동 커밋 모드 (메시지 처리 보장)
+      # false: 메시지 처리 완료 후 수동으로 커밋 (안전)
+      # true: 자동 커밋 (빠르지만 처리 실패시 유실 가능)
+
+      # ----- 고급 설정 -----
+      properties:
+        spring.json.trusted.packages: "*"  # 모든 패키지 신뢰 (역직렬화 허용)
+        # 보안상 운영환경에서는 특정 패키지만 지정 권장
+
+        isolation.level: read_committed  # 트랜잭션 지원 (커밋된 메시지만 읽기)
+        # read_uncommitted: 커밋 전 메시지도 읽기 (빠름)
+        # read_committed: 트랜잭션 커밋 후 메시지만 읽기 (안전)
+
+    # ----- Listener 설정 -----
+    # @KafkaListener 어노테이션 사용 시 적용되는 설정
+    listener:
+      ack-mode: manual  # 수동 승인 모드 (메시지 처리 보장)
+      # MANUAL: 명시적으로 acknowledge() 호출
+      # MANUAL_IMMEDIATE: acknowledge() 호출 즉시 커밋
+      # RECORD: 레코드 처리 후 자동 커밋
+      # BATCH: 배치 처리 후 자동 커밋
+
+      concurrency: 3  # 동시 처리 리스너 수 (파티션 수와 맞추는 것이 효율적)
+      # 파티션 3개 → concurrency 3 권장
+
+  # ===== OAuth2 보안 설정 =====
+  # JWT 기반 인증/인가 설정 (Keycloak 연동)
+  security:
+    oauth2:
+      # ----- Resource Server 설정 -----
+      # 이 마이크로서비스는 Resource Server (API 제공자)
+      resourceserver:
+        jwt:
+          # JWT 발급자 URI (Keycloak Realm 엔드포인트)
+          # JWT 토큰 검증을 위해 공개 키를 이 URI에서 가져옴
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://keycloak:8080/realms/codefactory}
+          # 형식: http://keycloak:포트/realms/realm명
+          # Keycloak이 발급한 JWT만 유효하다고 판단
+
+# ===== Actuator 모니터링 설정 =====
+# 애플리케이션 상태 모니터링 및 관리를 위한 Spring Boot Actuator 설정
+management:
+  # ----- Endpoint 노출 설정 -----
+  endpoints:
+    web:
+      exposure:
+        # 외부에서 접근 가능한 엔드포인트 목록
+        include: health,info,metrics,prometheus
+        # health: 애플리케이션 상태 확인 (/actuator/health)
+        # info: 애플리케이션 정보 (/actuator/info)
+        # metrics: 메트릭 정보 (/actuator/metrics)
+        # prometheus: Prometheus 형식 메트릭 (/actuator/prometheus)
+        # 운영환경에서는 보안을 위해 필요한 것만 노출
+
+  # ----- Health Endpoint 설정 -----
+  endpoint:
+    health:
+      show-details: always  # 상세 정보 항상 표시
+      # always: 누구에게나 상세 정보 표시
+      # when-authorized: 인증된 사용자에게만 표시
+      # never: 상세 정보 표시 안함
+
+      # Kubernetes/Docker 헬스체크용 Probe 활성화
+      probes:
+        enabled: true  # /actuator/health/liveness, /actuator/health/readiness 활성화
+        # liveness: 애플리케이션이 살아있는지 확인
+        # readiness: 트래픽을 받을 준비가 되었는지 확인
+
+  # ----- Health Indicator 설정 -----
+  health:
+    # Circuit Breaker 상태 포함
+    circuitbreakers:
+      enabled: true  # Circuit Breaker 헬스 정보 포함
+      # OPEN, CLOSED, HALF_OPEN 상태 확인 가능
+
+  # ----- 분산 트레이싱 설정 (Zipkin) -----
+  # 마이크로서비스 간 요청 흐름 추적
+  tracing:
+    sampling:
+      probability: 1.0  # 트레이스 샘플링 비율 (1.0 = 100% 수집)
+      # 0.0: 수집 안함
+      # 0.1: 10%만 수집 (운영환경에서 성능을 위해 낮춤)
+      # 1.0: 모든 요청 추적 (개발환경)
+
+  zipkin:
+    tracing:
+      # Zipkin 서버 엔드포인트 (트레이싱 데이터 전송)
+      endpoint: ${ZIPKIN_ENDPOINT:http://zipkin:9411/api/v2/spans}
+      # Zipkin UI에서 서비스 간 호출 흐름 시각화 가능
+
+  # ----- 메트릭 수집 설정 -----
+  metrics:
+    # Prometheus 메트릭 내보내기
+    export:
+      prometheus:
+        enabled: true  # Prometheus 형식으로 메트릭 노출
+        # /actuator/prometheus 엔드포인트에서 메트릭 조회
+
+    # 메트릭 태그 설정
+    tags:
+      application: ${spring.application.name}  # 모든 메트릭에 애플리케이션 이름 태그 추가
+      # Prometheus/Grafana에서 서비스별 필터링 가능
+
+# ===== Swagger/OpenAPI 설정 =====
+# API 문서 자동 생성 및 테스트 UI 제공
+springdoc:
+  # ----- API Docs 설정 -----
+  api-docs:
+    enabled: true  # OpenAPI 문서 생성 활성화
+    path: /v3/api-docs  # OpenAPI 3.0 스펙 JSON 경로
+
+  # ----- Swagger UI 설정 -----
+  swagger-ui:
+    enabled: true  # Swagger UI 활성화
+    path: /swagger-ui.html  # Swagger UI 접근 경로
+    operations-sorter: alpha  # API 작업 정렬 (알파벳 순)
+    tags-sorter: alpha  # 태그 정렬 (알파벳 순)
+    # method: HTTP 메서드 순으로 정렬
+
+# ===== 로깅 설정 =====
+# 애플리케이션 로깅 구성
+logging:
+  # ----- 로깅 레벨 설정 -----
+  level:
+    com.fream: DEBUG  # Fream 애플리케이션 패키지 디버그 레벨
+    # TRACE: 가장 상세한 로그 (변수 값 등)
+    # DEBUG: 디버깅 정보 (개발 환경)
+    # INFO: 일반 정보 (운영 환경 권장)
+    # WARN: 경고
+    # ERROR: 에러만
+
+    org.springframework.cloud: INFO  # Spring Cloud 정보 레벨
+    org.springframework.r2dbc: DEBUG  # R2DBC SQL 로그 (개발 환경)
+    io.r2dbc: DEBUG  # R2DBC 드라이버 로그
+    # 운영환경에서는 INFO로 변경 권장
+
+  # ----- 로그 출력 패턴 설정 -----
+  pattern:
+    # 콘솔 출력 패턴
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+    # %d: 날짜/시간
+    # [%thread]: 스레드명
+    # %-5level: 로그 레벨 (5자리 왼쪽 정렬)
+    # %logger{36}: 로거 이름 (최대 36자)
+    # %msg: 로그 메시지
+    # %n: 줄바꿈
+
+# ===== Resilience4j 상세 설정 =====
+# 장애 내성 패턴 구현 (Circuit Breaker, Retry, Rate Limiter 등)
+resilience4j:
+  # ----- Circuit Breaker 설정 -----
+  # 장애가 발생한 서비스 호출을 차단하여 장애 전파 방지
+  circuitbreaker:
+    configs:
+      default:  # 기본 설정 (모든 Circuit Breaker에 적용)
+        # ----- Sliding Window 설정 -----
+        slidingWindowType: COUNT_BASED  # 호출 횟수 기반 슬라이딩 윈도우
+        # COUNT_BASED: 최근 N개 호출 기준
+        # TIME_BASED: 최근 N초 동안의 호출 기준
+
+        slidingWindowSize: 10  # 슬라이딩 윈도우 크기 (최근 10개 호출)
+        # 이 10개 호출을 기준으로 실패율 계산
+
+        minimumNumberOfCalls: 5  # Circuit Breaker 작동을 위한 최소 호출 수
+        # 5번 이상 호출되어야 Circuit Breaker 동작
+
+        # ----- Half Open 상태 설정 -----
+        permittedNumberOfCallsInHalfOpenState: 3  # Half Open 상태에서 허용할 테스트 호출 수
+        # OPEN → HALF_OPEN 전환 후 3번 호출하여 정상 복구 여부 판단
+
+        # ----- Failure 임계값 설정 -----
+        failureRateThreshold: 50  # 실패율 50% 초과 시 OPEN 상태로 전환
+        # 10개 호출 중 5개 이상 실패하면 Circuit Open
+
+        waitDurationInOpenState: 10s  # OPEN 상태 유지 시간 (10초 후 HALF_OPEN으로 전환)
+        # 10초 동안 모든 호출 차단 후 복구 시도
+
+        # ----- Slow Call 설정 -----
+        slowCallRateThreshold: 50  # 느린 호출 비율 50% 초과 시 OPEN
+        # 응답이 느린 호출도 장애로 간주
+
+        slowCallDurationThreshold: 2s  # 2초 이상 걸리면 느린 호출로 판단
+        # 2초 넘게 걸리는 호출이 50% 넘으면 Circuit Open
+
+  # ----- Retry 설정 -----
+  # 실패한 요청을 자동으로 재시도
+  retry:
+    configs:
+      default:  # 기본 설정
+        maxAttempts: 3  # 최대 재시도 횟수 (원본 1회 + 재시도 2회 = 총 3회)
+
+        waitDuration: 1s  # 재시도 간 대기 시간 (1초)
+
+        # ----- Exponential Backoff 설정 -----
+        enableExponentialBackoff: true  # 지수 백오프 활성화
+        # 재시도마다 대기 시간이 지수적으로 증가
+
+        exponentialBackoffMultiplier: 2  # 대기 시간 증가율
+        # 1초 → 2초 → 4초 → 8초 ...
+        # 서버 부하를 점진적으로 분산
+
+  # ----- Time Limiter 설정 -----
+  # API 호출 타임아웃 설정
+  timelimiter:
+    configs:
+      default:
+        timeoutDuration: 5s  # API 호출 타임아웃 (5초)
+        # 5초 안에 응답 없으면 실패로 처리
+        # Circuit Breaker와 함께 사용하여 장애 감지

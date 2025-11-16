@@ -1,0 +1,64 @@
+spring:
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: true
+          lower-case-service-id: true
+
+      routes:
+        # User Service 라우팅
+        - id: user-service
+          uri: lb://user-service
+          predicates:
+            - Path=/v1/user/**
+          filters:
+            - RewritePath=/v1/user(?<segment>/?.*), $\{segment}
+
+        # Product Service 라우팅
+        - id: product-service
+          uri: lb://product-service
+          predicates:
+            - Path=/v1/product/**
+          filters:
+            - RewritePath=/v1/product(?<segment>/?.*), $\{segment}
+
+        # Buy Service 라우팅
+        - id: buy-service
+          uri: lb://buy-service
+          predicates:
+            - Path=/v1/buy/**
+          filters:
+            - RewritePath=/v1/buy(?<segment>/?.*), $\{segment}
+
+        # Sell Service 라우팅
+        - id: sell-service
+          uri: lb://sell-service
+          predicates:
+            - Path=/v1/sell/**
+          filters:
+            - RewritePath=/v1/sell(?<segment>/?.*), $\{segment}
+
+        # Payment Service 라우팅
+        - id: payment-service
+          uri: lb://payment-service
+          predicates:
+            - Path=/v1/payment/**
+          filters:
+            - RewritePath=/v1/payment(?<segment>/?.*), $\{segment}
+
+        # Notification Service 라우팅
+        - id: notification-service
+          uri: lb://notification-service
+          predicates:
+            - Path=/v1/notification/**
+          filters:
+            - RewritePath=/v1/notification(?<segment>/?.*), $\{segment}
+
+        # Shipment Service 라우팅
+        - id: shipment-service
+          uri: lb://shipment-service
+          predicates:
+            - Path=/v1/shipment/**
+          filters:
+            - RewritePath=/v1/shipment(?<segment>/?.*), $\{segment}
